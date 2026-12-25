@@ -124,7 +124,8 @@ function b64FromBuffer(buffer) {
   return btoa(bin);
 }
 
-export async function pdfToText(env, buffer, model = 'gemini-2.5-flash') {
+export async function pdfToText(env, buffer, model = null) {
+  model = model || env.GEMINI_MODEL || 'gemini-flash-lite-latest';
   if (!env.GEMINI_API_KEY) throw new Error('محتاج مفتاح Gemini لقراءة PDF');
   const body = {
     contents: [
@@ -155,22 +156,42 @@ export async function pdfToText(env, buffer, model = 'gemini-2.5-flash') {
 }
 
 // ---------- Audio transcription ----------
+// Order: Gemini (free tier, already configured) -> Groq whisper (optional key) -> Workers AI whisper.
+// Workers AI has a small daily free neuron budget that other Workers on the same account can use up,
+// so it is the last resort rather than the primary engine.
 export async function transcribe(env, buffer, filename = 'audio.ogg') {
-  // 1) Workers AI whisper (free, built into Cloudflare)
-  try {
-    const bytes = new Uint8Array(buffer);
-    const out = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: [...bytes] });
-    const text = (out?.text || '').trim();
-    if (text) return { text, engine: 'workers-ai' };
-  } catch (e1) {
+  const b64 = b64FromBuffer(buffer);
+  const mime = /\.(mp3)$/i.test(filename) ? 'audio/mp3'
+    : /\.(wav)$/i.test(filename) ? 'audio/wav'
+    : /\.(m4a|mp4)$/i.test(filename) ? 'audio/mp4'
+    : /\.(flac)$/i.test(filename) ? 'audio/flac'
+    : 'audio/ogg';
+
+  if (env.GEMINI_API_KEY) {
+   const models = [env.GEMINI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe', env.GEMINI_MODEL || 'gemini-flash-lite-latest'];
+   for (const model of models) {
     try {
-      const b64 = b64FromBuffer(buffer);
-      const out = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: b64 });
-      const text = (out?.text || '').trim();
-      if (text) return { text, engine: 'workers-ai' };
-    } catch (e2) { /* try next engine */ }
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [
+              { inline_data: { mime_type: mime, data: b64 } },
+              { text: 'فرّغ هذا المقطع الصوتي إلى نص عربي حرفيًا كما هو مسموع، بدون أي تعليق أو إضافة أو ترقيم من عندك. لو فيه أكثر من فكرة منفصلة اكتب كل واحدة في سطر.' },
+            ] }],
+            generationConfig: { temperature: 0, maxOutputTokens: 4096 },
+          }),
+        }
+      );
+      const data = await res.json().catch(() => null);
+      const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('\n').trim();
+      if (res.ok && text) return { text, engine: `gemini:${model}` };
+    } catch (_) { /* next model */ }
+   }
   }
-  // 2) Groq whisper-large-v3 (optional key)
+
   if (env.GROQ_API_KEY) {
     try {
       const fd = new FormData();
@@ -185,8 +206,15 @@ export async function transcribe(env, buffer, filename = 'audio.ogg') {
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.text) return { text: String(data.text).trim(), engine: 'groq' };
-    } catch (_) { /* ignore */ }
+    } catch (_) { /* next engine */ }
   }
+
+  try {
+    const out = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: b64 });
+    const text = (out?.text || '').trim();
+    if (text) return { text, engine: 'workers-ai' };
+  } catch (_) { /* give up */ }
+
   return { text: '', engine: null };
 }
 
