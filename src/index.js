@@ -6,7 +6,7 @@ import {
 } from './db.js';
 import { handleCallback, screenHome, screenContent, reply, replyHtml } from './panel.js';
 import { handleMoreCallbacks, handleAdminText, handleAdminMedia } from './panel2.js';
-import { runScheduler, runDmScheduler, nextRunIso } from './publish.js';
+import { runScheduler, runDmScheduler, nextRunIso, pickItem } from './publish.js';
 import { ingestChannelPost, transcribe } from './content.js';
 import { notifyAdmins } from './notify.js';
 import { nowIso, addMinutesIso } from './util.js';
@@ -57,6 +57,31 @@ export default {
       } catch (e) {
         out.error = String(e?.message || e);
       }
+      return new Response(JSON.stringify(out, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+    }
+
+    // guarded simulation: shows how the per-place queue and the type rotation behave, without sending anything
+    if (url.pathname === `/diagsim/${env.WEBHOOK_SECRET}`) {
+      const n = Number(url.searchParams.get('n') || 3);
+      const k = Number(url.searchParams.get('k') || 6);
+      const out = {};
+      const ids = [];
+      for (let t = 1; t <= n; t++) {
+        const chatId = `SIM${t}`;
+        ids.push(chatId);
+        const picks = [];
+        let last = '';
+        for (let i = 0; i < k; i++) {
+          const item = await pickItem(env, { chat_id: chatId, mode: 'mixed', last_kind: last });
+          if (!item) { picks.push('none'); break; }
+          picks.push(`${item.id}:${item.kind}`);
+          last = item.kind;
+          await run(env, `INSERT INTO target_items (target_chat_id, item_id, consumed, cycle) VALUES (?, ?, 1, 0)
+             ON CONFLICT(target_chat_id, item_id) DO UPDATE SET consumed = 1`, chatId, item.id);
+        }
+        out[chatId] = picks;
+      }
+      for (const id of ids) await run(env, 'DELETE FROM target_items WHERE target_chat_id = ?', id);
       return new Response(JSON.stringify(out, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
     }
 

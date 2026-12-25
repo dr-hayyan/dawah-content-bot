@@ -64,7 +64,13 @@ export async function screenTargets(env, chatId, messageId) {
 export async function screenTarget(env, chatId, messageId, targetId) {
   const t = await first(env, 'SELECT * FROM targets WHERE chat_id = ?', String(targetId));
   if (!t) return screenTargets(env, chatId, messageId);
-  await edit(env, chatId, messageId, ui.targetText(t), ui.targetKb(t));
+  const left = await first(
+    env,
+    `SELECT COUNT(*) c FROM items i LEFT JOIN target_items ti ON ti.item_id = i.id AND ti.target_chat_id = ?
+     WHERE i.active = 1 AND (ti.consumed IS NULL OR ti.consumed = 0)`,
+    String(targetId)
+  );
+  await edit(env, chatId, messageId, ui.targetText(t, { left: left?.c ?? 0 }), ui.targetKb(t));
 }
 
 export async function screenSched(env, chatId, messageId) {

@@ -8,31 +8,39 @@ import {
 } from './tg.js';
 import { notifyAdmins } from './notify.js';
 
-export function modeFilter(mode) {
+export function modeFilter(mode, alias = 'i') {
   switch (mode) {
     case 'text':
-      return "kind = 'text'";
+      return `${alias}.kind = 'text'`;
     case 'media':
-      return "kind IN ('photo','video','document','sticker','animation','audio')";
+      return `${alias}.kind IN ('photo','video','document','sticker','animation','audio')`;
     case 'source':
-      return "source = 'channel'";
+      return `${alias}.source = 'channel'`;
     default:
       return '1=1';
   }
 }
 
-// Take the next item from the queue; when everything was used, reshuffle and start over.
+// Every place has its own queue: an item is used once per place per cycle, then everything reshuffles.
+// Types rotate too: the next item never repeats the type of the previous post in that place.
 export async function pickItem(env, target) {
-  const filter = modeFilter(target.mode || 'mixed');
-  let row = await first(
-    env,
-    `SELECT * FROM items WHERE active = 1 AND consumed = 0 AND ${filter} ORDER BY RANDOM() LIMIT 1`
-  );
+  const filter = modeFilter(target.mode || 'mixed', 'i');
+  const t = String(target.chat_id);
+  const base = `FROM items i
+      LEFT JOIN target_items ti ON ti.item_id = i.id AND ti.target_chat_id = ?
+      WHERE i.active = 1 AND (ti.consumed IS NULL OR ti.consumed = 0) AND ${filter}`;
+  const vary = " AND i.kind != COALESCE(?, '')";
+  const last = target.last_kind || '';
+
+  let row = await first(env, `SELECT i.* ${base}${vary} ORDER BY RANDOM() LIMIT 1`, t, last);
+  if (!row) row = await first(env, `SELECT i.* ${base} ORDER BY RANDOM() LIMIT 1`, t);
   if (!row) {
-    const left = await first(env, `SELECT COUNT(*) c FROM items WHERE active = 1 AND ${filter}`);
+    const left = await first(env, `SELECT COUNT(*) c FROM items i WHERE i.active = 1 AND ${filter}`);
     if (!left || !left.c) return null;
-    await run(env, `UPDATE items SET consumed = 0, cycle = cycle + 1 WHERE active = 1 AND ${filter}`);
-    row = await first(env, `SELECT * FROM items WHERE active = 1 AND ${filter} ORDER BY RANDOM() LIMIT 1`);
+    // cycle finished for this place: reshuffle its queue and start again
+    await run(env, 'UPDATE target_items SET consumed = 0, cycle = cycle + 1 WHERE target_chat_id = ?', t);
+    row = await first(env, `SELECT i.* ${base}${vary} ORDER BY RANDOM() LIMIT 1`, t, last);
+    if (!row) row = await first(env, `SELECT i.* ${base} ORDER BY RANDOM() LIMIT 1`, t);
   }
   return row || null;
 }
@@ -45,6 +53,13 @@ function captionFor(item) {
 
 // Relay an item into a chat. copyMessage keeps the media and drops the source name.
 export async function deliver(env, chatId, item) {
+  // a text item is published as its own message, one quote at a time
+  if (item.kind === 'text') {
+    let text = (item.text || '').trim();
+    if (text.includes('||')) text = text.split('||')[0].trim(); // never publish a bundle of quotes
+    if (!text) throw new Error('نص فاضي');
+    return sendMessage(env, chatId, text);
+  }
   if (item.source_chat && item.source_msg) {
     try {
       return await copyMessage(env, chatId, item.source_chat, item.source_msg);
@@ -115,7 +130,7 @@ export async function postToTarget(env, target, settings, { manual = false } = {
   }
   const interval = targetInterval(target, settings);
   try {
-    await deliver(env, target.chat_id, item);
+    const sent = await deliver(env, target.chat_id, item);
     const now = nowIso();
     await run(
       env,
@@ -126,7 +141,15 @@ export async function postToTarget(env, target, settings, { manual = false } = {
       target.chat_id
     );
     await run(env, 'UPDATE items SET consumed = 1, use_count = use_count + 1, last_used_at = ? WHERE id = ?', now, item.id);
-    await log(env, 'post', target.chat_id, item.id, 'ok', item.kind);
+    await run(
+      env,
+      `INSERT INTO target_items (target_chat_id, item_id, consumed, cycle) VALUES (?, ?, 1, 0)
+       ON CONFLICT(target_chat_id, item_id) DO UPDATE SET consumed = 1`,
+      String(target.chat_id),
+      item.id
+    );
+    await run(env, 'UPDATE targets SET last_kind = ? WHERE chat_id = ?', item.kind, target.chat_id);
+    await log(env, 'post', target.chat_id, item.id, 'ok', `${item.kind}#${sent?.message_id || ''}`);
     return { ok: true, item };
   } catch (e) {
     const now = nowIso();

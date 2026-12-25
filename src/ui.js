@@ -118,7 +118,7 @@ export function targetsKb(targets) {
   return kb(rows);
 }
 
-export function targetText(t) {
+export function targetText(t, extra = {}) {
   const lines = [
     `📢 <b>${clip(t.title || t.chat_id, 60)}</b>`,
     '',
@@ -131,6 +131,8 @@ export function targetText(t) {
     `الحالة: ${t.enabled ? 'شغال ✅' : 'متوقف ⏸'}`,
     `آخر نشر: ${t.last_post_at ? fmtTime(t.last_post_at) + ' (' + fmtAgo(t.last_post_at) + ')' : 'لسه ما نشرش'}`,
     `النشر الجاي: ${t.next_run_at ? fmtTime(t.next_run_at) : '—'}`,
+    extra.left === undefined ? '' : `فاضل في قائمة المكان: ${extra.left} عنصر`,
+    t.last_kind ? `آخر نوع اتنشر: ${t.last_kind}` : '',
     t.last_error ? `\n⚠️ آخر خطأ: ${clip(t.last_error, 200)}` : '',
   ].filter((l) => l !== '');
   return lines.join('\n');

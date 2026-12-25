@@ -16,6 +16,22 @@ export function splitPlainText(raw) {
   return text.split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
+// Decide whether a block of text is really several independent quotes.
+// Order: explicit "||" -> blank-line blocks -> many standalone sentence lines. Otherwise keep it whole.
+export function smartSplit(raw) {
+  const text = String(raw || '').replace(/\r/g, '').trim();
+  if (!text) return [];
+  if (text.includes('||')) return splitQuotes(text);
+  const blocks = text.split(/\n\s*\n+/).map((s) => s.trim()).filter(Boolean);
+  if (blocks.length >= 2) return blocks;
+  const lines = text.split('\n').map((s) => s.trim()).filter(Boolean);
+  if (lines.length >= 3) {
+    const standalone = lines.filter((l) => l.length >= 40 && /[.!؟:،ﷺ»"]$/.test(l));
+    if (standalone.length >= Math.max(3, Math.ceil(lines.length * 0.8))) return lines;
+  }
+  return [text];
+}
+
 // Split a Word/PDF extraction: "||" if present, otherwise blank-line blocks
 export function splitBlocks(raw) {
   const text = String(raw || '').replace(/\r/g, '');
@@ -228,7 +244,7 @@ export async function ingestUploadedFile(env, msg, doc) {
     const { buffer } = await downloadFile(env, doc.file_id);
     const { text, engine } = await transcribe(env, buffer, doc.file_name || 'audio.ogg');
     if (!text) return { ok: false, reason: 'التفريغ الصوتي فشل', batch };
-    const res = await addItems(env, splitBlocks(text).map((t) => ({ kind: 'text', text: t })), {
+    const res = await addItems(env, smartSplit(text).map((t) => ({ kind: 'text', text: t })), {
       source: 'audio',
       batch,
     });
@@ -244,14 +260,14 @@ export async function ingestUploadedFile(env, msg, doc) {
   if (name.endsWith('.docx') || mime.includes('wordprocessingml')) {
     const { buffer } = await downloadFile(env, doc.file_id);
     const raw = await docxToText(buffer);
-    const items = splitBlocks(raw).map((t) => ({ kind: 'text', text: t }));
+    const items = smartSplit(raw).map((t) => ({ kind: 'text', text: t }));
     const res = await addItems(env, items, { source: 'file', batch });
     return { ok: true, ...res, batch, preview: items.slice(0, 3).map((i) => i.text).join(' | ') };
   }
   if (name.endsWith('.pdf') || mime === 'application/pdf') {
     const { buffer } = await downloadFile(env, doc.file_id);
     const raw = await pdfToText(env, buffer);
-    const items = splitBlocks(raw).map((t) => ({ kind: 'text', text: t }));
+    const items = smartSplit(raw).map((t) => ({ kind: 'text', text: t }));
     const res = await addItems(env, items, { source: 'file', batch });
     return { ok: true, ...res, batch, preview: items.slice(0, 3).map((i) => i.text).join(' | ') };
   }
@@ -268,7 +284,7 @@ export async function ingestChannelPost(env, post, transcribeOn) {
   const meta = { source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch };
 
   const asText = async (raw) => {
-    const items = splitBlocks(raw).map((t) => ({ kind: 'text', text: t }));
+    const items = smartSplit(raw).map((t) => ({ kind: 'text', text: t }));
     const res = await addItems(env, items, meta);
     return res;
   };
