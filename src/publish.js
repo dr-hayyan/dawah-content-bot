@@ -120,14 +120,19 @@ export function nextRunIso(minutes, fromIso = null, jitter = true) {
 // Atomically take a due place. D1 serialises writes, so when several cron invocations race,
 // exactly one of them wins the claim and only that one posts.
 export async function claimTarget(env, target, provisionalNextIso) {
-  const res = await run(
-    env,
-    'UPDATE targets SET next_run_at = ? WHERE chat_id = ? AND (next_run_at IS NULL OR next_run_at <= ?)',
-    provisionalNextIso,
-    target.chat_id,
-    nowIso()
-  );
-  return (res?.meta?.changes || 0) === 1;
+  try {
+    const res = await run(
+      env,
+      'UPDATE targets SET next_run_at = ? WHERE chat_id = ? AND (next_run_at IS NULL OR next_run_at <= ?)',
+      provisionalNextIso,
+      target.chat_id,
+      nowIso()
+    );
+    return (res?.meta?.changes || 0) === 1;
+  } catch (e) {
+    // D1 write limit reached or transient error: skip this place, never crash the tick
+    return false;
+  }
 }
 
 function inQuietHours(settings) {
@@ -138,6 +143,17 @@ function inQuietHours(settings) {
   const hour = new Date(Date.now() + 120 * 60000).getUTCHours();
   if (start < end) return hour >= start && hour < end;
   return hour >= start || hour < end;
+}
+
+// keep two days of logs: one small delete per day instead of unbounded growth
+async function pruneLogs(env) {
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const last = await first(env, "SELECT value FROM settings WHERE key = 'last_prune'");
+    if (last && last.value === today) return;
+    await run(env, 'DELETE FROM logs WHERE ts < ?', new Date(Date.now() - 2 * 86400000).toISOString());
+    await run(env, "INSERT INTO settings (key, value) VALUES ('last_prune', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", today);
+  } catch (_) { /* never break publishing over housekeeping */ }
 }
 
 async function dailyCount(env, chatId) {
@@ -153,7 +169,7 @@ async function dailyCount(env, chatId) {
 export async function postToTarget(env, target, settings, { manual = false } = {}) {
   const item = await pickItem(env, target);
   if (!item) {
-    await log(env, 'post', target.chat_id, null, 'empty', 'مفيش محتوى مناسب');
+    // nothing to publish: no log row (writes are precious), just look again later
     if (!manual) await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', addMinutesIso(nowIso(), 30), target.chat_id);
     return { ok: false, reason: 'empty' };
   }
@@ -161,12 +177,16 @@ export async function postToTarget(env, target, settings, { manual = false } = {
   try {
     const sent = await deliver(env, target.chat_id, item);
     const now = nowIso();
+    const nextIso = manual ? target.next_run_at || nextRunIso(interval, now) : nextRunIso(interval, now);
+    // one merged write for the place (schedule + cursor + type + health), one for the item, one for its queue row
     await run(
       env,
-      `UPDATE targets SET last_post_at = ?, last_item_id = ?, next_run_at = ?, fail_count = 0, last_error = NULL WHERE chat_id = ?`,
+      `UPDATE targets SET last_post_at = ?, last_item_id = ?, next_run_at = ?, last_kind = ?, fail_count = 0, last_error = NULL
+       WHERE chat_id = ?`,
       now,
       item.id,
-      manual ? target.next_run_at || nextRunIso(interval, now) : nextRunIso(interval, now),
+      nextIso,
+      item.kind,
       target.chat_id
     );
     await run(env, 'UPDATE items SET consumed = 1, use_count = use_count + 1, last_used_at = ? WHERE id = ?', now, item.id);
@@ -177,7 +197,6 @@ export async function postToTarget(env, target, settings, { manual = false } = {
       String(target.chat_id),
       item.id
     );
-    await run(env, 'UPDATE targets SET last_kind = ? WHERE chat_id = ?', item.kind, target.chat_id);
     await log(env, 'post', target.chat_id, item.id, 'ok', `${item.kind}#${sent?.message_id || ''}`);
     return { ok: true, item };
   } catch (e) {
@@ -210,6 +229,7 @@ export async function postToTarget(env, target, settings, { manual = false } = {
 
 export async function runScheduler(env, opts = {}) {
   const settings = await getSettings(env);
+  if (!opts.dry) await pruneLogs(env);
   if (settings.publish_enabled !== '1') return { skipped: 'paused' };
   const targets = await all(env, 'SELECT * FROM targets WHERE enabled = 1');
   const srcRows = await all(env, 'SELECT chat_id FROM source_channels');
