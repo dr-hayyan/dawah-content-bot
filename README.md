@@ -1,5 +1,7 @@
 # بوت المحتوى الدعوي — Dawah Content Bot
 
+**يعمل الآن:** https://t.me/DawahMotivatorBot — Worker: https://dawahbot.tahfeez-dua.workers.dev
+
 بوت تليجرام كامل لنشر محتوى دعوي مجدول وعشوائي في القنوات والجروبات، بلوحة تحكم عربية بالكامل من داخل تليجرام.
 
 مبني على **Cloudflare Workers + D1 + Cron Triggers + Workers AI** (الخطة المجانية بالكامل).
