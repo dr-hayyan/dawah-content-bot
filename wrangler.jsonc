@@ -1,0 +1,21 @@
+{
+  "name": "dawah-content-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2025-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dawah_bot",
+      "database_id": "PASTE_D1_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ai": { "binding": "AI" },
+  "vars": {
+    "TZ_OFFSET_MINUTES": "120",
+    "DEFAULT_INTERVAL_MINUTES": "180"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "dawah-content-bot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Telegram dawah content bot: scheduled random publishing in channels/groups with a full Arabic admin panel. Cloudflare Worker + D1 + Cron + Workers AI.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:local": "wrangler d1 migrations apply dawah_bot --local",
+    "db:remote": "wrangler d1 migrations apply dawah_bot --remote"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

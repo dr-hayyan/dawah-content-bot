@@ -1,0 +1,90 @@
+// Telegram Bot API helpers
+const API = 'https://api.telegram.org';
+
+export class TgError extends Error {
+  constructor(method, code, description, retryAfter) {
+    super(`${method}: ${code} ${description}`);
+    this.method = method;
+    this.code = code;
+    this.description = description || '';
+    this.retryAfter = retryAfter || 0;
+  }
+}
+
+export async function call(env, method, params = {}) {
+  const token = env.BOT_TOKEN;
+  if (!token) throw new TgError(method, 0, 'BOT_TOKEN missing');
+  const res = await fetch(`${API}/bot${token}/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  let data = null;
+  try { data = await res.json(); } catch (_) { data = null; }
+  if (!data || data.ok !== true) {
+    const code = data?.error_code || res.status;
+    const desc = data?.description || `HTTP ${res.status}`;
+    const retry = data?.parameters?.retry_after || 0;
+    throw new TgError(method, code, desc, retry);
+  }
+  return data.result;
+}
+
+export const getMe = (env) => call(env, 'getMe');
+export const getChat = (env, chat_id) => call(env, 'getChat', { chat_id });
+export const getChatMember = (env, chat_id, user_id) => call(env, 'getChatMember', { chat_id, user_id });
+export const answerCallback = (env, id, text, alert = false) =>
+  call(env, 'answerCallbackQuery', { callback_query_id: id, text, show_alert: alert }).catch(() => null);
+
+export const setWebhook = (env, url, secret) =>
+  call(env, 'setWebhook', {
+    url,
+    secret_token: secret,
+    allowed_updates: ['message', 'edited_message', 'callback_query', 'channel_post', 'edited_channel_post', 'my_chat_member'],
+    drop_pending_updates: true,
+  });
+
+export const deleteWebhook = (env) => call(env, 'deleteWebhook', { drop_pending_updates: false });
+
+export function sendMessage(env, chat_id, text, extra = {}) {
+  return call(env, 'sendMessage', { chat_id, text, disable_web_page_preview: true, ...extra });
+}
+export function editMessageText(env, chat_id, message_id, text, extra = {}) {
+  return call(env, 'editMessageText', { chat_id, message_id, text, disable_web_page_preview: true, ...extra });
+}
+export function sendPhoto(env, chat_id, file_id, extra = {}) {
+  return call(env, 'sendPhoto', { chat_id, photo: file_id, ...extra });
+}
+export function sendVideo(env, chat_id, file_id, extra = {}) {
+  return call(env, 'sendVideo', { chat_id, video: file_id, ...extra });
+}
+export function sendDocument(env, chat_id, file_id, extra = {}) {
+  return call(env, 'sendDocument', { chat_id, document: file_id, ...extra });
+}
+export function copyMessage(env, chat_id, from_chat_id, message_id, extra = {}) {
+  return call(env, 'copyMessage', { chat_id, from_chat_id, message_id, ...extra });
+}
+
+// Download a file from Telegram (max 20MB via Bot API) into an ArrayBuffer
+export async function downloadFile(env, file_id) {
+  const f = await call(env, 'getFile', { file_id });
+  const path = f.file_path;
+  const url = `${API}/file/bot${env.BOT_TOKEN}/${path}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`download failed HTTP ${res.status}`);
+  const buf = await res.arrayBuffer();
+  return { buffer: buf, path, size: buf.byteLength };
+}
+
+export function isChatAdminError(err) {
+  const d = (err?.description || '').toLowerCase();
+  return (
+    d.includes('not enough rights') ||
+    d.includes('chat_admin_required') ||
+    d.includes('bot is not a member') ||
+    d.includes('chat not found') ||
+    d.includes('not a member of the chat') ||
+    d.includes('have no rights') ||
+    d.includes('bot was kicked')
+  );
+}
