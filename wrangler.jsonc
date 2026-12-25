@@ -13,7 +13,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "ai": { "binding": "AI" },
   "vars": {
     "TZ_OFFSET_MINUTES": "120",
     "DEFAULT_INTERVAL_MINUTES": "180"

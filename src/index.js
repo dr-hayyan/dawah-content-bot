@@ -6,8 +6,8 @@ import {
 } from './db.js';
 import { handleCallback, screenHome, screenContent, reply, replyHtml } from './panel.js';
 import { handleMoreCallbacks, handleAdminText, handleAdminMedia } from './panel2.js';
-import { runScheduler, runDmScheduler, nextRunIso, pickItem } from './publish.js';
-import { ingestChannelPost, transcribe } from './content.js';
+import { runScheduler, runDmScheduler, nextRunIso, pickItem, deliver } from './publish.js';
+import { ingestChannelPost } from './content.js';
 import { notifyAdmins } from './notify.js';
 import { nowIso, addMinutesIso } from './util.js';
 
@@ -18,52 +18,25 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // guarded diagnostics: proves the AI binding works without going through Telegram
-    if (url.pathname === `/diag/${env.WEBHOOK_SECRET}`) {
-      const out = { tts: false, whisper: false, text: null, error: null, steps: [] };
-      try {
-        const prompt = 'اتق الله حيثما كنت وأتبع السيئة الحسنة تمحها وخالق الناس بخلق حسن';
-        const gres = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${env.GEMINI_API_KEY}`,
-          {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } },
-            }),
-          }
-        );
-        const gd = await gres.json().catch(() => null);
-        const b64 = gd?.candidates?.[0]?.content?.parts?.find((x) => x.inlineData)?.inlineData?.data;
-        out.steps.push(`gemini:${gres.status}:${b64 ? 'audio' : 'no-audio'}`);
-        if (b64) {
-          out.tts = true;
-          const pcm = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-          const hdr = new ArrayBuffer(44);
-          const dv = new DataView(hdr);
-          const w = (o, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(o + i, str.charCodeAt(i)); };
-          w(0, 'RIFF'); dv.setUint32(4, 36 + pcm.length, true); w(8, 'WAVE'); w(12, 'fmt ');
-          dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-          dv.setUint32(24, 24000, true); dv.setUint32(28, 48000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
-          w(36, 'data'); dv.setUint32(40, pcm.length, true);
-          const wav = new Uint8Array(44 + pcm.length);
-          wav.set(new Uint8Array(hdr), 0); wav.set(pcm, 44);
-          const tr = await transcribe(env, wav.buffer, 'diag.wav');
-          out.engine = tr.engine;
-          out.whisper = !!tr.engine;
-          out.text = tr.text;
-        }
-      } catch (e) {
-        out.error = String(e?.message || e);
-      }
-      return new Response(JSON.stringify(out, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
-    }
-
-    // guarded simulation: shows how the per-place queue and the type rotation behave, without sending anything
+    // guarded test tools (secret in the path): queue simulation and a one-item delivery test
     if (url.pathname === `/diagsim/${env.WEBHOOK_SECRET}`) {
+      const json = (o) => new Response(JSON.stringify(o, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+      const chat = url.searchParams.get('chat');
+      if (chat) {
+        const kind = url.searchParams.get('kind') || '';
+        const item = kind
+          ? await first(env, 'SELECT * FROM items WHERE active = 1 AND kind = ? ORDER BY RANDOM() LIMIT 1', kind)
+          : await first(env, 'SELECT * FROM items WHERE active = 1 ORDER BY RANDOM() LIMIT 1');
+        if (!item) return json({ ok: false, error: `no item of kind ${kind || 'any'}` });
+        try {
+          const sent = await deliver(env, chat, item);
+          return json({ ok: true, item: item.id, kind: item.kind, message_id: sent?.message_id || null });
+        } catch (e) {
+          return json({ ok: false, item: item.id, kind: item.kind, error: String(e?.message || e) });
+        }
+      }
       const n = Number(url.searchParams.get('n') || 3);
-      const k = Number(url.searchParams.get('k') || 6);
+      const k = Number(url.searchParams.get('k') || 8);
       const out = {};
       const ids = [];
       for (let t = 1; t <= n; t++) {
@@ -82,7 +55,7 @@ export default {
         out[chatId] = picks;
       }
       for (const id of ids) await run(env, 'DELETE FROM target_items WHERE target_chat_id = ?', id);
-      return new Response(JSON.stringify(out, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+      return json(out);
     }
 
     if (request.method === 'GET') {
@@ -153,8 +126,9 @@ async function onChannelPost(env, post) {
 
   const src = await first(env, 'SELECT * FROM source_channels WHERE chat_id = ? AND enabled = 1', chatId);
   if (!src) return null;
-  const res = await ingestChannelPost(env, post, src.transcribe === 1 && settings.transcribe === '1');
-  if (res.added) await log(env, 'source', chatId, null, 'ok', `${res.kind} +${res.added}`);
+  const res = await ingestChannelPost(env, post);
+  if (res && res.added) await log(env, 'source', chatId, null, 'ok', `${res.kind} +${res.added}`);
+  else if (res && res.skipped) await log(env, 'source', chatId, null, 'skipped', `${res.kind}: ${res.skipped}`);
   return res;
 }
 

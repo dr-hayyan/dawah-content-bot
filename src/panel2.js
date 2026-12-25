@@ -70,10 +70,6 @@ export async function handleMoreCallbacks(env, cq, ctx) {
       '⚠️ لازم البوت يكون <b>أدمن في القناة</b> الأول، وإلا مش هيقدر يقرأ منها.',
     ].join('\n'));
   }
-  if (data === 'src:tr') {
-    await setSetting(env, 'transcribe', settings.transcribe === '1' ? '0' : '1');
-    return screenSource(env, chatId, messageId);
-  }
   if (a === 'src' && b === 'del') {
     await run(env, 'DELETE FROM source_channels WHERE chat_id = ?', c);
     return screenSource(env, chatId, messageId);
@@ -185,10 +181,6 @@ export async function handleMoreCallbacks(env, cq, ctx) {
   if (data === 'st:mode') return edit(env, chatId, messageId, '🎚 الوضع الافتراضي للأماكن الجديدة:', ui.modeKb('stm'));
   if (a === 'stm') {
     await setSetting(env, 'default_mode', b);
-    return screenSettings(env, chatId, messageId);
-  }
-  if (data === 'st:transcribe') {
-    await setSetting(env, 'transcribe', settings.transcribe === '1' ? '0' : '1');
     return screenSettings(env, chatId, messageId);
   }
   if (data === 'st:retry') {

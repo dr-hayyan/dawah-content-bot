@@ -53,7 +53,6 @@ export function statsText(s, settings, extra = {}) {
     '',
     `<b>قناة المصدر</b>`,
     `• قنوات: ${s.sources}`,
-    `• التفريغ الصوتي: ${settings.transcribe === '1' ? 'شغال' : 'متوقف'}`,
     '',
     `<b>رسائل الخاص</b>`,
     `• نصوص: ${s.dm_items} · مشتركين: ${s.dm_users} · اتبعت: ${s.dm_sent}`,
@@ -196,7 +195,7 @@ export function sourceText(sources, settings, recent) {
     lines.push('مفيش قناة مصدر محددة.');
   } else {
     for (const s of sources) {
-      lines.push(`• ${clip(s.title || s.chat_id, 40)} ${s.enabled ? '✅' : '⏸'}${s.transcribe ? ' 🎧' : ''}`);
+      lines.push(`• ${clip(s.title || s.chat_id, 40)} ${s.enabled ? '✅' : '⏸'}`);
     }
   }
   lines.push(
@@ -205,7 +204,6 @@ export function sourceText(sources, settings, recent) {
     'البوت لازم يكون <b>أدمن في المصدر</b> عشان يقدر يقرأ منه.',
     'كل منشور جديد بعد إضافته بيتخزن في القائمة، وينشر بالترتيب العشوائي من غير تكرار، ولما يخلص العناصر كلها يبدأ من الأول تاني.',
     'التحويل من غير ما يظهر اسم القناة المصدر خالص.',
-    `التفريغ الصوتي: <b>${settings.transcribe === '1' ? 'شغال ✅' : 'متوقف ⏸'}</b> — الصوتيات بتتحول نص وينشر النص.`,
     '',
     recent.length ? 'آخر اللي اتسحب:' : '',
     ...recent.map((r) => `• ${r.kind} — ${clip(r.text || '(بدون نص)', 50)}`),
@@ -220,7 +218,6 @@ export function sourceKb(sources) {
   }
   rows.push([btn('➕ تعيين قناة مصدر', 'src:set')]);
   if (sources.length) rows.push([btn('➖ إزالة القناة', `src:del:${sources[0].chat_id}`)]);
-  rows.push([btn('🎧 التفريغ الصوتي تشغيل/إيقاف', 'src:tr')]);
   rows.push([btn('⬅️ رجوع', 'm:home')]);
   return kb(rows);
 }
@@ -262,7 +259,6 @@ export function settingsText(settings) {
     '',
     `الوضع الافتراضي للأماكن الجديدة: <b>${MODES[settings.default_mode] || MODES.mixed}</b>`,
     `الفاصل الافتراضي: <b>${humanInterval(Number(settings.interval_minutes))}</b>`,
-    `التفريغ الصوتي: <b>${settings.transcribe === '1' ? 'شغال' : 'متوقف'}</b>`,
     `عدد المحاولات قبل الإيقاف: <b>${settings.retry_max}</b>`,
     '',
     'التوقيت المستخدم في العرض: القاهرة (UTC+2).',
@@ -272,7 +268,7 @@ export function settingsText(settings) {
 export function settingsKb(settings) {
   return kb([
     [btn('🎚 الوضع الافتراضي', 'st:mode'), btn('⏱ الفاصل الافتراضي', 's:int')],
-    [btn('🎧 التفريغ الصوتي', 'st:transcribe'), btn('🔁 عدد المحاولات', 'st:retry')],
+    [btn('🔁 عدد المحاولات', 'st:retry')],
     [btn('⬅️ رجوع', 'm:home')],
   ]);
 }

@@ -18,7 +18,6 @@ export const DEFAULT_SETTINGS = {
   interval_minutes: '180',
   dm_interval_minutes: '360',
   default_mode: 'mixed',
-  transcribe: '1',
   quiet_start: '0',
   quiet_end: '0',
   daily_limit: '0',

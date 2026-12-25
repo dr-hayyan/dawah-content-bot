@@ -3,7 +3,7 @@
 import { all, first, run, getSettings, log } from './db.js';
 import { addMinutesIso, nowIso } from './util.js';
 import {
-  sendMessage, sendPhoto, sendVideo, sendDocument, sendSticker, sendAnimation,
+  sendMessage, sendPhoto, sendVideo, sendDocument, sendSticker, sendAnimation, sendAudio,
   copyMessage, isChatAdminError, TgError,
 } from './tg.js';
 import { notifyAdmins } from './notify.js';
@@ -81,7 +81,7 @@ export async function deliver(env, chatId, item) {
     case 'animation':
       return sendAnimation(env, chatId, item.file_id, extra);
     case 'audio':
-      return sendDocument(env, chatId, item.file_id, extra);
+      return sendAudio(env, chatId, item.file_id, extra);
     default:
       if (item.file_id) return sendDocument(env, chatId, item.file_id, extra);
       if (item.text) return sendMessage(env, chatId, item.text);

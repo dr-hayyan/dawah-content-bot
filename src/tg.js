@@ -11,20 +11,49 @@ export class TgError extends Error {
   }
 }
 
-export async function call(env, method, params = {}) {
+const TIMEOUT_MS = 15000;
+
+async function post(env, method, params, isForm = false) {
   const token = env.BOT_TOKEN;
   if (!token) throw new TgError(method, 0, 'BOT_TOKEN missing');
-  const res = await fetch(`${API}/bot${token}/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(params),
-  });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(`${API}/bot${token}/${method}`, {
+      method: 'POST',
+      headers: isForm ? undefined : { 'content-type': 'application/json' },
+      body: isForm ? params : JSON.stringify(params),
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function call(env, method, params = {}, attempt = 0) {
+  let res;
+  try {
+    res = await post(env, method, params);
+  } catch (e) {
+    // network error or timeout: retry once after a short wait
+    if (attempt < 2) {
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+      return call(env, method, params, attempt + 1);
+    }
+    throw new TgError(method, 0, `network: ${e?.message || e}`);
+  }
   let data = null;
   try { data = await res.json(); } catch (_) { data = null; }
   if (!data || data.ok !== true) {
     const code = data?.error_code || res.status;
     const desc = data?.description || `HTTP ${res.status}`;
     const retry = data?.parameters?.retry_after || 0;
+    // server-side hiccups and flood waits are worth one quiet retry
+    if (attempt < 1 && (code >= 500 || code === 429)) {
+      const waitMs = code === 429 ? Math.min((retry || 3) * 1000, 5000) : 1500;
+      await new Promise((r) => setTimeout(r, waitMs));
+      return call(env, method, params, attempt + 1);
+    }
     throw new TgError(method, code, desc, retry);
   }
   return data.result;
@@ -72,6 +101,9 @@ export async function sendDocumentData(env, chat_id, data, filename, extra = {})
   return out.result;
 }
 
+export function sendAudio(env, chat_id, file_id, extra = {}) {
+  return call(env, 'sendAudio', { chat_id, audio: file_id, ...extra });
+}
 export function sendSticker(env, chat_id, file_id, extra = {}) {
   return call(env, 'sendSticker', { chat_id, sticker: file_id, ...extra });
 }

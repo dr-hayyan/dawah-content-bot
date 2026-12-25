@@ -171,84 +171,15 @@ export async function pdfToText(env, buffer, model = null) {
   return text;
 }
 
-// ---------- Audio transcription ----------
-// Order: Gemini (free tier, already configured) -> Groq whisper (optional key) -> Workers AI whisper.
-// Workers AI has a small daily free neuron budget that other Workers on the same account can use up,
-// so it is the last resort rather than the primary engine.
-export async function transcribe(env, buffer, filename = 'audio.ogg') {
-  const b64 = b64FromBuffer(buffer);
-  const mime = /\.(mp3)$/i.test(filename) ? 'audio/mp3'
-    : /\.(wav)$/i.test(filename) ? 'audio/wav'
-    : /\.(m4a|mp4)$/i.test(filename) ? 'audio/mp4'
-    : /\.(flac)$/i.test(filename) ? 'audio/flac'
-    : 'audio/ogg';
-
-  if (env.GEMINI_API_KEY) {
-   const models = [env.GEMINI_TRANSCRIBE_MODEL || 'gemini-3.5-transcribe', env.GEMINI_MODEL || 'gemini-flash-lite-latest'];
-   for (const model of models) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [
-              { inline_data: { mime_type: mime, data: b64 } },
-              { text: 'فرّغ هذا المقطع الصوتي إلى نص عربي حرفيًا كما هو مسموع، بدون أي تعليق أو إضافة أو ترقيم من عندك. لو فيه أكثر من فكرة منفصلة اكتب كل واحدة في سطر.' },
-            ] }],
-            generationConfig: { temperature: 0, maxOutputTokens: 4096 },
-          }),
-        }
-      );
-      const data = await res.json().catch(() => null);
-      const text = (data?.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('\n').trim();
-      if (res.ok && text) return { text, engine: `gemini:${model}` };
-    } catch (_) { /* next model */ }
-   }
-  }
-
-  if (env.GROQ_API_KEY) {
-    try {
-      const fd = new FormData();
-      fd.append('file', new Blob([new Uint8Array(buffer)]), filename);
-      fd.append('model', 'whisper-large-v3');
-      fd.append('language', 'ar');
-      fd.append('response_format', 'json');
-      const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { authorization: `Bearer ${env.GROQ_API_KEY}` },
-        body: fd,
-      });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.text) return { text: String(data.text).trim(), engine: 'groq' };
-    } catch (_) { /* next engine */ }
-  }
-
-  try {
-    const out = await env.AI.run('@cf/openai/whisper-large-v3-turbo', { audio: b64 });
-    const text = (out?.text || '').trim();
-    if (text) return { text, engine: 'workers-ai' };
-  } catch (_) { /* give up */ }
-
-  return { text: '', engine: null };
-}
-
 // Handle a document/audio message the admin sent to the bot
 export async function ingestUploadedFile(env, msg, doc) {
   const name = (doc.file_name || '').toLowerCase();
   const mime = doc.mime_type || '';
   const batch = batchId();
-  const isAudio = mime.startsWith('audio/') || /\.(mp3|ogg|m4a|wav|opus|oga|flac)$/.test(name);
+  const isAudio = mime.startsWith('audio/') || /\.(mp3|ogg|m4a|wav|opus|oga|flac|aac|amr)$/.test(name);
   if (isAudio) {
-    const { buffer } = await downloadFile(env, doc.file_id);
-    const { text, engine } = await transcribe(env, buffer, doc.file_name || 'audio.ogg');
-    if (!text) return { ok: false, reason: 'التفريغ الصوتي فشل', batch };
-    const res = await addItems(env, smartSplit(text).map((t) => ({ kind: 'text', text: t })), {
-      source: 'audio',
-      batch,
-    });
-    return { ok: true, ...res, batch, engine, preview: text.slice(0, 300) };
+    const res = await addItems(env, [{ kind: 'audio', fileId: doc.file_id, text: doc.caption || '' }], { source: 'file', batch });
+    return { ok: true, ...res, batch, preview: 'ملف صوتي' };
   }
   if (mime === 'text/plain' || name.endsWith('.txt') || name.endsWith('.md') || name.endsWith('.csv')) {
     const { buffer } = await downloadFile(env, doc.file_id);
@@ -277,7 +208,7 @@ export async function ingestUploadedFile(env, msg, doc) {
 // Store a post that arrived from a source channel.
 // Text (and PDF / Word / audio) becomes text items split on "||" so every quote is its own queue entry.
 // Stickers, photos, videos and other files are relayed as they are.
-export async function ingestChannelPost(env, post, transcribeOn) {
+export async function ingestChannelPost(env, post) {
   const chatId = String(post.chat.id);
   const batch = batchId();
   const text = post.text || post.caption || '';
@@ -291,16 +222,8 @@ export async function ingestChannelPost(env, post, transcribeOn) {
 
   if (post.audio || post.voice) {
     const file = post.audio || post.voice;
-    if (!transcribeOn) return { kind: 'audio_text', added: 0, skipped: 'transcribe off' };
-    try {
-      const { buffer } = await downloadFile(env, file.file_id);
-      const { text: tr, engine } = await transcribe(env, buffer, file.file_name || 'audio.ogg');
-      if (!tr) return { kind: 'audio_text', added: 0, skipped: 'empty transcription' };
-      const res = await asText(tr);
-      return { kind: 'audio_text', ...res, engine };
-    } catch (e) {
-      return { kind: 'audio_text', added: 0, skipped: String(e.message || e) };
-    }
+    const res = await addItems(env, [{ kind: 'audio', fileId: file.file_id, text }], meta);
+    return { kind: 'audio', ...res };
   }
 
   if (post.photo && post.photo.length) {
@@ -331,16 +254,16 @@ export async function ingestChannelPost(env, post, transcribeOn) {
     const isPdf = name.endsWith('.pdf') || mime === 'application/pdf';
     const isDocx = name.endsWith('.docx') || mime.includes('wordprocessingml');
     const isAudioDoc = mime.startsWith('audio/') || /\.(mp3|ogg|oga|m4a|wav|opus|flac|aac|amr)$/.test(name);
+    if (isAudioDoc) {
+      const res = await addItems(env, [{ kind: 'audio', fileId: doc.file_id, text }], meta);
+      return { kind: 'audio', ...res };
+    }
     try {
-      if (isPdf || isDocx || isAudioDoc) {
+      if (isPdf || isDocx) {
         const { buffer } = await downloadFile(env, doc.file_id);
         let raw = '';
         if (isPdf) raw = await pdfToText(env, buffer);
         else if (isDocx) raw = await docxToText(buffer);
-        else {
-          const { text: tr } = await transcribe(env, buffer, doc.file_name || 'audio.ogg');
-          raw = tr || '';
-        }
         if (!raw.trim()) return { kind: 'text', added: 0, skipped: 'empty extraction' };
         const res = await asText(raw);
         return { kind: 'text', ...res };
