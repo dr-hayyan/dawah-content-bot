@@ -160,12 +160,15 @@ export async function runScheduler(env) {
   const settings = await getSettings(env);
   if (settings.publish_enabled !== '1') return { skipped: 'paused' };
   const targets = await all(env, 'SELECT * FROM targets WHERE enabled = 1');
+  const srcRows = await all(env, 'SELECT chat_id FROM source_channels');
+  const sourceIds = new Set(srcRows.map((r) => String(r.chat_id)));
   const now = nowIso();
   let posted = 0;
   let processed = 0;
   const quiet = inQuietHours(settings);
   for (const t of targets) {
     if (processed >= 20) break;
+    if (sourceIds.has(String(t.chat_id))) continue; // the source only feeds, it never gets posts
     if (t.paused_until && t.paused_until > now) continue;
     if (t.next_run_at && t.next_run_at > now) continue;
     processed++;

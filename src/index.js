@@ -139,6 +139,13 @@ async function activate(env, chat, settings, kind = null) {
   const isChannel = (kind || chat.type) === 'channel' || chat.type === 'channel';
   const src = await first(env, 'SELECT * FROM source_channels WHERE chat_id = ?', chatId);
   const existing = await first(env, 'SELECT * FROM targets WHERE chat_id = ?', chatId);
+  if (src) {
+    // the source channel only feeds the bot; it must never receive posts
+    if (existing) await run(env, 'DELETE FROM targets WHERE chat_id = ?', chatId);
+    await log(env, 'target', chatId, null, 'source_only', chat.title || '');
+    try { await sendMessage(env, chatId, 'تم التفعيل كمصدر'); } catch (_) {}
+    return 'source_only';
+  }
   if (!existing) {
     await run(
       env,
@@ -184,8 +191,13 @@ async function onMyChatMember(env, upd) {
   }
 
   const settings = await getSettings(env);
-  await activate(env, chat, settings);
-  await notifyAdmins(env, `✅ البوت اتفعّل في «${chat.title || chatId}».\nهيبدأ ينشر هناك تلقائيًا، والاختيار من قائمة المصدر بالترتيب العشوائي من غير تكرار.`);
+  const res = await activate(env, chat, settings);
+  await notifyAdmins(
+    env,
+    res === 'source_only'
+      ? `🗂 اتسجل «${chat.title || chatId}» كمصدر — هيسحب منه بس ومش هينشر فيه.`
+      : `✅ البوت اتفعّل في «${chat.title || chatId}».\nهيبدأ ينشر هناك تلقائيًا من قائمة المصدر بالترتيب العشوائي من غير تكرار.`
+  );
   return null;
 }
 

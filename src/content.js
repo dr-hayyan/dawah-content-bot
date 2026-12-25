@@ -258,67 +258,86 @@ export async function ingestUploadedFile(env, msg, doc) {
   return { ok: false, reason: 'نوع الملف مش مدعوم', batch };
 }
 
-// Store a post that arrived from a source channel
+// Store a post that arrived from a source channel.
+// Text (and PDF / Word / audio) becomes text items split on "||" so every quote is its own queue entry.
+// Stickers, photos, videos and other files are relayed as they are.
 export async function ingestChannelPost(env, post, transcribeOn) {
   const chatId = String(post.chat.id);
   const batch = batchId();
   const text = post.text || post.caption || '';
+  const meta = { source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch };
+
+  const asText = async (raw) => {
+    const items = splitBlocks(raw).map((t) => ({ kind: 'text', text: t }));
+    const res = await addItems(env, items, meta);
+    return res;
+  };
+
   if (post.audio || post.voice) {
     const file = post.audio || post.voice;
-    if (transcribeOn) {
-      try {
-        const { buffer } = await downloadFile(env, file.file_id);
-        const { text: tr } = await transcribe(env, buffer, file.file_name || 'audio.ogg');
-        if (tr) {
-          const res = await addItems(env, splitBlocks(tr).map((t) => ({ kind: 'text', text: t })), {
-            source: 'channel',
-            sourceChat: chatId,
-            sourceMsg: post.message_id,
-            batch,
-          });
-          return { kind: 'audio_text', ...res, text: tr };
-        }
-      } catch (_) { /* fall through to storing as document */ }
+    if (!transcribeOn) return { kind: 'audio_text', added: 0, skipped: 'transcribe off' };
+    try {
+      const { buffer } = await downloadFile(env, file.file_id);
+      const { text: tr, engine } = await transcribe(env, buffer, file.file_name || 'audio.ogg');
+      if (!tr) return { kind: 'audio_text', added: 0, skipped: 'empty transcription' };
+      const res = await asText(tr);
+      return { kind: 'audio_text', ...res, engine };
+    } catch (e) {
+      return { kind: 'audio_text', added: 0, skipped: String(e.message || e) };
     }
-    const res = await addItems(env, [{ kind: 'audio', fileId: file.file_id, text }], {
-      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
-    });
-    return { kind: 'audio', ...res };
   }
+
   if (post.photo && post.photo.length) {
     const best = post.photo[post.photo.length - 1];
-    const res = await addItems(env, [{ kind: 'photo', fileId: best.file_id, text }], {
-      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
-    });
+    const res = await addItems(env, [{ kind: 'photo', fileId: best.file_id, text }], meta);
     return { kind: 'photo', ...res };
   }
+
   if (post.video) {
-    const res = await addItems(env, [{ kind: 'video', fileId: post.video.file_id, text }], {
-      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
-    });
+    const res = await addItems(env, [{ kind: 'video', fileId: post.video.file_id, text }], meta);
     return { kind: 'video', ...res };
   }
+
   if (post.sticker) {
-    const res = await addItems(env, [{ kind: 'sticker', fileId: post.sticker.file_id, text: '' }], {
-      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
-    });
+    const res = await addItems(env, [{ kind: 'sticker', fileId: post.sticker.file_id, text: '' }], meta);
     return { kind: 'sticker', ...res };
   }
+
   if (post.animation) {
-    const res = await addItems(env, [{ kind: 'animation', fileId: post.animation.file_id, text }], {
-      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
-    });
+    const res = await addItems(env, [{ kind: 'animation', fileId: post.animation.file_id, text }], meta);
     return { kind: 'animation', ...res };
   }
+
   if (post.document) {
-    const res = await addItems(env, [{ kind: 'document', fileId: post.document.file_id, text }], {
-      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
-    });
+    const doc = post.document;
+    const name = (doc.file_name || '').toLowerCase();
+    const mime = doc.mime_type || '';
+    const isPdf = name.endsWith('.pdf') || mime === 'application/pdf';
+    const isDocx = name.endsWith('.docx') || mime.includes('wordprocessingml');
+    const isAudioDoc = mime.startsWith('audio/') || /\.(mp3|ogg|oga|m4a|wav|opus|flac|aac|amr)$/.test(name);
+    try {
+      if (isPdf || isDocx || isAudioDoc) {
+        const { buffer } = await downloadFile(env, doc.file_id);
+        let raw = '';
+        if (isPdf) raw = await pdfToText(env, buffer);
+        else if (isDocx) raw = await docxToText(buffer);
+        else {
+          const { text: tr } = await transcribe(env, buffer, doc.file_name || 'audio.ogg');
+          raw = tr || '';
+        }
+        if (!raw.trim()) return { kind: 'text', added: 0, skipped: 'empty extraction' };
+        const res = await asText(raw);
+        return { kind: 'text', ...res };
+      }
+    } catch (e) {
+      return { kind: 'text', added: 0, skipped: String(e.message || e) };
+    }
+    const res = await addItems(env, [{ kind: 'document', fileId: doc.file_id, text }], meta);
     return { kind: 'document', ...res };
   }
+
   if (text) {
-    const items = splitBlocks(text).map((t) => ({ kind: 'text', text: t }));
-    const res = await addItems(env, items, { source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch });
+    const res = await asText(text);
     return { kind: 'text', ...res };
   }
   return { kind: null, added: 0 };

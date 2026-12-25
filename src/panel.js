@@ -41,14 +41,14 @@ export async function screenHome(env, chatId, messageId) {
   const s = await stats(env);
   const settings = await getSettings(env);
   const left = await first(env, 'SELECT COUNT(*) c FROM items WHERE active = 1 AND consumed = 0');
-  await edit(env, chatId, messageId, ui.homeText(s, settings, { queueLeft: left?.c ?? 0 }), ui.homeKb());
+  await edit(env, chatId, messageId, ui.homeText(s, settings, { queueLeft: left?.c ?? 0 }), ui.homeKb(settings));
 }
 
 export async function screenStats(env, chatId, messageId) {
   const s = await stats(env);
   const settings = await getSettings(env);
   const due = await first(env, 'SELECT COUNT(*) c FROM targets WHERE enabled=1 AND next_run_at <= ?', nowIso());
-  await edit(env, chatId, messageId, ui.statsText(s, settings, { queue: due?.c || 0 }), ui.kb([[ui.btn('🔄 تحديث', 'm:stats')], [ui.btn('⬅️ رجوع', 'm:home')]]));
+  await edit(env, chatId, messageId, ui.statsText(s, settings, { queue: due?.c || 0 }), ui.kb([[ui.btn('🔄 تحديث', 'm:stats'), ui.btn('📋 العناصر', 'c:list:0')], [ui.btn('⬅️ رجوع', 'm:home')]]));
 }
 
 export async function screenContent(env, chatId, messageId) {
@@ -144,7 +144,7 @@ export async function screenItemList(env, chatId, messageId, page = 0, kind = 'a
   if (page > 0) nav.push(ui.btn('⬅️ السابق', `c:list:${page - 1}`));
   if ((page + 1) * per < total) nav.push(ui.btn('التالي ➡️', `c:list:${page + 1}`));
   if (nav.length) kbRows.push(nav);
-  kbRows.push([ui.btn('⬅️ رجوع', 'm:content')]);
+  kbRows.push([ui.btn('⬅️ رجوع', 'm:home')]);
   await edit(env, chatId, messageId, lines.join('\n'), ui.kb(kbRows));
 }
 

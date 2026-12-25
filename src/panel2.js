@@ -5,7 +5,7 @@ import {
 } from './db.js';
 import * as ui from './ui.js';
 import { sendMessage, getChat, getChatMember, sendDocumentData } from './tg.js';
-import { addItems, ingestUploadedFile, splitPlainText, batchId } from './content.js';
+import { addItems, ingestUploadedFile, ingestChannelPost, splitPlainText, batchId } from './content.js';
 import { postToTarget, nextRunIso } from './publish.js';
 import { clip, nowIso, addMinutesIso, humanInterval, fmtAgo } from './util.js';
 import { edit, reply, replyHtml, screenHome, screenContent, screenSched, screenSource, screenDm, screenAdmins, screenDb, screenSettings, screenTargets, screenItemList } from './panel.js';
@@ -352,6 +352,29 @@ export async function handleAdminText(env, msg, session) {
 export async function handleAdminMedia(env, msg, session) {
   const chatId = msg.chat.id;
   const state = session.state;
+
+  // a post forwarded to the bot by an admin is queued exactly like a source-channel post
+  const origin = msg.forward_origin?.chat || msg.forward_from_chat;
+  if (origin) {
+    const pseudo = {
+      chat: { id: chatId },
+      message_id: msg.message_id,
+      text: msg.text || '',
+      caption: msg.caption || '',
+      photo: msg.photo,
+      video: msg.video,
+      document: msg.document,
+      audio: msg.audio,
+      voice: msg.voice,
+      sticker: msg.sticker,
+      animation: msg.animation,
+    };
+    const res = await ingestChannelPost(env, pseudo, true);
+    if (!res || !res.added) {
+      return reply(env, chatId, `⚠️ مش قادر أضيف المنشور ده${res?.skipped ? ': ' + res.skipped : ''}.`);
+    }
+    return reply(env, chatId, `✅ اتضاف ${res.added} عنصر للقائمة (${res.kind}).`);
+  }
 
   if (msg.photo || msg.video || msg.document || msg.voice || msg.audio) {
     if (state === 'add_dm_file') {

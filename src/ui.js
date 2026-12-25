@@ -17,22 +17,20 @@ export function homeText(s, settings, extra = {}) {
   return [
     '🤖 <b>بوت المحفز الدعوي</b>',
     '',
-    `النشر: ${on ? 'شغال ✅' : 'متوقف ⏸'} · الفاصل: ${humanInterval(Number(settings.interval_minutes))}`,
-    `الأماكن: <b>${s.targets_on}</b>/${s.targets} · العناصر: <b>${s.total}</b> (فاضل في الدورة: ${left})`,
-    `المصدر: ${s.sources ? 'متظبط ✅' : 'لسه مفيش ❌'} · الخاص: ${settings.dm_enabled === '1' ? 'شغال' : 'متوقف'} (${s.dm_users})`,
+    `${on ? 'النشر شغال ✅' : 'النشر متوقف ⏸'} — ${humanInterval(Number(settings.interval_minutes))}`,
+    `المصدر: ${s.sources ? 'متظبط ✅' : 'لسه مفيش ❌'} · العناصر: <b>${s.total}</b> (فاضل ${left})`,
+    `الأماكن: <b>${s.targets_on}</b> من ${s.targets} · الخاص: ${settings.dm_enabled === '1' ? 'شغال' : 'متوقف'}`,
     `آخر نشر: ${s.last_post ? fmtAgo(s.last_post) : 'لسه ما نشرش'}`,
-    '',
-    'اختار:',
   ].join('\n');
 }
 
-export function homeKb() {
+export function homeKb(settings) {
+  const on = settings.publish_enabled === '1';
   return kb([
-    [btn('📢 الأماكن', 'm:targets'), btn('🚀 إرسال تجربة', 's:testall')],
-    [btn('⏱ الفاصل', 's:int'), btn('⏯ تشغيل/إيقاف النشر', 's:pub')],
-    [btn('🗂 المصدر', 'm:source'), btn('✍️ المحتوى', 'm:content')],
-    [btn('💬 رسائل الخاص', 'm:dm'), btn('📊 الأرقام', 'm:stats')],
-    [btn('👤 الأدمنز', 'm:admins'), btn('⚙️ إعدادات', 'm:settings')],
+    [btn('📢 الأماكن', 'm:targets'), btn('🗂 المصدر', 'm:source')],
+    [btn(`⏱ الوقت: ${humanInterval(Number(settings.interval_minutes))}`, 's:int'), btn(on ? '⏸ إيقاف النشر' : '▶️ تشغيل النشر', 's:pub')],
+    [btn('🚀 إرسال تجربة', 's:testall'), btn(`💬 الخاص: ${settings.dm_enabled === '1' ? 'شغال' : 'متوقف'}`, 'm:dm')],
+    [btn('📊 الأرقام', 'm:stats'), btn('👤 الأدمنز', 'm:admins')],
     [btn('🔄 تحديث', 'm:home')],
   ]);
 }
