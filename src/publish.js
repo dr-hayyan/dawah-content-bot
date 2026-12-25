@@ -21,26 +21,35 @@ export function modeFilter(mode, alias = 'i') {
   }
 }
 
-// Every place has its own queue: an item is used once per place per cycle, then everything reshuffles.
-// Types rotate too: the next item never repeats the type of the previous post in that place.
+// Every place has its own queue over the WHOLE source pool: an item is used once per place per cycle,
+// then everything reshuffles. Types rotate hard: the next post never repeats the previous type
+// unless that is literally the only type available.
 export async function pickItem(env, target) {
   const filter = modeFilter(target.mode || 'mixed', 'i');
   const t = String(target.chat_id);
-  const base = `FROM items i
-      LEFT JOIN target_items ti ON ti.item_id = i.id AND ti.target_chat_id = ?
-      WHERE i.active = 1 AND (ti.consumed IS NULL OR ti.consumed = 0) AND ${filter}`;
-  const vary = " AND i.kind != COALESCE(?, '')";
   const last = target.last_kind || '';
+  const unconsumed = '(ti.consumed IS NULL OR ti.consumed = 0)';
+  const sql = (cond, order = 'RANDOM()') =>
+    `SELECT i.* FROM items i
+       LEFT JOIN target_items ti ON ti.item_id = i.id AND ti.target_chat_id = ?
+     WHERE i.active = 1 AND ${cond} AND ${filter}
+     ORDER BY ${order} LIMIT 1`;
 
-  let row = await first(env, `SELECT i.* ${base}${vary} ORDER BY RANDOM() LIMIT 1`, t, last);
-  if (!row) row = await first(env, `SELECT i.* ${base} ORDER BY RANDOM() LIMIT 1`, t);
+  // 1) next item in the queue whose type differs from the last one posted here
+  let row = await first(env, sql(`${unconsumed} AND i.kind != ?`), t, last);
+  // 2) a different type is still better than repeating a type, even if that item was used this cycle
+  if (!row) row = await first(env, sql('i.kind != ?', 'i.use_count ASC, RANDOM()'), t, last);
+  // 3) nothing of another type exists: fall back to the queue
+  if (!row) row = await first(env, sql(unconsumed), t);
+
   if (!row) {
     const left = await first(env, `SELECT COUNT(*) c FROM items i WHERE i.active = 1 AND ${filter}`);
     if (!left || !left.c) return null;
-    // cycle finished for this place: reshuffle its queue and start again
+    // the place finished the whole pool: reshuffle its queue and start again
     await run(env, 'UPDATE target_items SET consumed = 0, cycle = cycle + 1 WHERE target_chat_id = ?', t);
-    row = await first(env, `SELECT i.* ${base}${vary} ORDER BY RANDOM() LIMIT 1`, t, last);
-    if (!row) row = await first(env, `SELECT i.* ${base} ORDER BY RANDOM() LIMIT 1`, t);
+    row = await first(env, sql(`${unconsumed} AND i.kind != ?`), t, last);
+    if (!row) row = await first(env, sql(unconsumed), t);
+    if (!row) row = await first(env, sql('1=1'), t);
   }
   return row || null;
 }
