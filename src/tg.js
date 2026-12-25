@@ -72,6 +72,12 @@ export async function sendDocumentData(env, chat_id, data, filename, extra = {})
   return out.result;
 }
 
+export function sendSticker(env, chat_id, file_id, extra = {}) {
+  return call(env, 'sendSticker', { chat_id, sticker: file_id, ...extra });
+}
+export function sendAnimation(env, chat_id, file_id, extra = {}) {
+  return call(env, 'sendAnimation', { chat_id, animation: file_id, ...extra });
+}
 export function copyMessage(env, chat_id, from_chat_id, message_id, extra = {}) {
   return call(env, 'copyMessage', { chat_id, from_chat_id, message_id, ...extra });
 }

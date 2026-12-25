@@ -40,7 +40,8 @@ export async function replyHtml(env, chatId, text) {
 export async function screenHome(env, chatId, messageId) {
   const s = await stats(env);
   const settings = await getSettings(env);
-  await edit(env, chatId, messageId, ui.homeText(s, settings), ui.homeKb());
+  const left = await first(env, 'SELECT COUNT(*) c FROM items WHERE active = 1 AND consumed = 0');
+  await edit(env, chatId, messageId, ui.homeText(s, settings, { queueLeft: left?.c ?? 0 }), ui.homeKb());
 }
 
 export async function screenStats(env, chatId, messageId) {

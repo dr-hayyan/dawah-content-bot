@@ -280,10 +280,10 @@ export async function ingestChannelPost(env, post, transcribeOn) {
         }
       } catch (_) { /* fall through to storing as document */ }
     }
-    const res = await addItems(env, [{ kind: 'document', fileId: file.file_id, text }], {
+    const res = await addItems(env, [{ kind: 'audio', fileId: file.file_id, text }], {
       source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
     });
-    return { kind: 'document', ...res };
+    return { kind: 'audio', ...res };
   }
   if (post.photo && post.photo.length) {
     const best = post.photo[post.photo.length - 1];
@@ -297,6 +297,18 @@ export async function ingestChannelPost(env, post, transcribeOn) {
       source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
     });
     return { kind: 'video', ...res };
+  }
+  if (post.sticker) {
+    const res = await addItems(env, [{ kind: 'sticker', fileId: post.sticker.file_id, text: '' }], {
+      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
+    });
+    return { kind: 'sticker', ...res };
+  }
+  if (post.animation) {
+    const res = await addItems(env, [{ kind: 'animation', fileId: post.animation.file_id, text }], {
+      source: 'channel', sourceChat: chatId, sourceMsg: post.message_id, batch,
+    });
+    return { kind: 'animation', ...res };
   }
   if (post.document) {
     const res = await addItems(env, [{ kind: 'document', fileId: post.document.file_id, text }], {

@@ -11,32 +11,28 @@ export const MODES = {
   mixed: 'مختلط (كل حاجة)',
 };
 
-export function homeText(s, settings) {
+export function homeText(s, settings, extra = {}) {
   const on = settings.publish_enabled === '1';
+  const left = extra.queueLeft === undefined ? '—' : extra.queueLeft;
   return [
-    '🤖 <b>بوت المحتوى الدعوي</b>',
+    '🤖 <b>بوت المحفز الدعوي</b>',
     '',
-    `النشر: ${on ? 'شغال ✅' : 'متوقف ⏸'}`,
-    `الفاصل الافتراضي: ${humanInterval(Number(settings.interval_minutes))}`,
-    `رسائل الخاص: ${settings.dm_enabled === '1' ? 'شغالة ✅' : 'متوقفة ⏸'}`,
-    '',
-    `📝 نصوص: <b>${s.text}</b>   🖼 صور: <b>${s.photo}</b>   🎬 فيديو: <b>${s.video}</b>`,
-    `📢 أماكن: <b>${s.targets_on}</b>/${s.targets}   🗂 مصادر: <b>${s.sources}</b>`,
-    `💬 مشتركين الخاص: <b>${s.dm_users}</b>   👤 أدمنز: <b>${s.admins + 1}</b>`,
-    '',
+    `النشر: ${on ? 'شغال ✅' : 'متوقف ⏸'} · الفاصل: ${humanInterval(Number(settings.interval_minutes))}`,
+    `الأماكن: <b>${s.targets_on}</b>/${s.targets} · العناصر: <b>${s.total}</b> (فاضل في الدورة: ${left})`,
+    `المصدر: ${s.sources ? 'متظبط ✅' : 'لسه مفيش ❌'} · الخاص: ${settings.dm_enabled === '1' ? 'شغال' : 'متوقف'} (${s.dm_users})`,
     `آخر نشر: ${s.last_post ? fmtAgo(s.last_post) : 'لسه ما نشرش'}`,
     '',
-    'اختار من الأزرار:',
+    'اختار:',
   ].join('\n');
 }
 
 export function homeKb() {
   return kb([
-    [btn('📊 لوحة المعلومات', 'm:stats'), btn('✍️ المحتوى', 'm:content')],
-    [btn('📢 القنوات والجروبات', 'm:targets'), btn('⏰ المواعيد والنشر', 'm:sched')],
-    [btn('🗂 قناة المصدر', 'm:source'), btn('💬 رسائل الخاص', 'm:dm')],
-    [btn('👤 الأدمنز', 'm:admins'), btn('🗄 قاعدة البيانات', 'm:db')],
-    [btn('⚙️ الإعدادات', 'm:settings'), btn('❓ مساعدة', 'm:help')],
+    [btn('📢 الأماكن', 'm:targets'), btn('🚀 إرسال تجربة', 's:testall')],
+    [btn('⏱ الفاصل', 's:int'), btn('⏯ تشغيل/إيقاف النشر', 's:pub')],
+    [btn('🗂 المصدر', 'm:source'), btn('✍️ المحتوى', 'm:content')],
+    [btn('💬 رسائل الخاص', 'm:dm'), btn('📊 الأرقام', 'm:stats')],
+    [btn('👤 الأدمنز', 'm:admins'), btn('⚙️ إعدادات', 'm:settings')],
     [btn('🔄 تحديث', 'm:home')],
   ]);
 }
@@ -145,7 +141,7 @@ export function targetText(t) {
 export function targetKb(t) {
   const id = t.chat_id;
   return kb([
-    [btn('▶️ انشر دلوقتي', `tp:${id}`), btn('🧪 رسالة تجربة', `tt:${id}`)],
+    [btn('🚀 إرسال تجربة', `tp:${id}`), btn('🧪 رسالة نصية', `tt:${id}`)],
     [btn('⏱ تغيير الفاصل', `ti:${id}`), btn('🎚 تغيير الوضع', `tm:${id}`)],
     [btn(t.enabled ? '⏸ إيقاف مؤقت' : '▶️ تشغيل', `te:${id}`), btn('🗑 إزالة', `td:${id}`)],
     [btn('⬅️ رجوع', 'm:targets')],
@@ -205,8 +201,10 @@ export function sourceText(sources, settings, recent) {
   }
   lines.push(
     '',
-    'البوت لازم يكون <b>أدمن في قناة المصدر</b> عشان يقدر يقرأ منها.',
-    'أي منشور جديد في القناة بعد إضافة البوت بيتخزن تلقائيًا وينشر بعد كده بدون اسم القناة.',
+    'حدد قناة أو جروب واحد = المصدر. البوت يسحب منه كل حاجة: نصوص، صور، فيديو، ستيكرز، ملفات PDF وأي ملفات.',
+    'البوت لازم يكون <b>أدمن في المصدر</b> عشان يقدر يقرأ منه.',
+    'كل منشور جديد بعد إضافته بيتخزن في القائمة، وينشر بالترتيب العشوائي من غير تكرار، ولما يخلص العناصر كلها يبدأ من الأول تاني.',
+    'التحويل من غير ما يظهر اسم القناة المصدر خالص.',
     `التفريغ الصوتي: <b>${settings.transcribe === '1' ? 'شغال ✅' : 'متوقف ⏸'}</b> — الصوتيات بتتحول نص وينشر النص.`,
     '',
     recent.length ? 'آخر اللي اتسحب:' : '',
