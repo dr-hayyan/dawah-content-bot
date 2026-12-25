@@ -96,9 +96,13 @@ export function targetInterval(target, settings) {
   return g > 0 ? g : 180;
 }
 
+// Spread the next run around the chosen interval: up to ±30 minutes (a quarter of shorter intervals),
+// so ten places never fire in the same minute.
 export function nextRunIso(minutes, jitter = true) {
-  const delta = jitter ? Math.round(minutes * (Math.random() * 0.2 - 0.1)) : 0;
-  return addMinutesIso(nowIso(), Math.max(5, minutes + delta));
+  const base = Number(minutes) || 180;
+  const spread = Math.min(30, Math.max(5, Math.round(base * 0.25)));
+  const delta = jitter ? Math.round((Math.random() * 2 - 1) * spread) : 0;
+  return addMinutesIso(nowIso(), Math.max(5, base + delta));
 }
 
 function inQuietHours(settings) {
@@ -188,6 +192,7 @@ export async function runScheduler(env) {
   const now = nowIso();
   let posted = 0;
   let processed = 0;
+  let postedThisTick = 0;
   const quiet = inQuietHours(settings);
   for (const t of targets) {
     if (processed >= 20) break;
@@ -204,8 +209,14 @@ export async function runScheduler(env) {
       await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', addMinutesIso(now, 180), t.chat_id);
       continue;
     }
+    // one post per cron tick: the rest of the due places move a few minutes later,
+    // so no two places ever publish in the same minute
+    if (postedThisTick > 0) {
+      await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', addMinutesIso(now, 1 + Math.floor(Math.random() * 6)), t.chat_id);
+      continue;
+    }
     const res = await postToTarget(env, t, settings);
-    if (res.ok) posted++;
+    if (res.ok) { posted++; postedThisTick++; }
   }
   return { posted, processed };
 }

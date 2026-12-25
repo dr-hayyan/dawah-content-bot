@@ -58,6 +58,12 @@ export default {
       return json(out);
     }
 
+    // guarded manual run of the scheduler (same code the cron calls)
+    if (url.pathname === `/run/${env.WEBHOOK_SECRET}`) {
+      const out = await runScheduler(env).catch((e) => ({ error: String(e?.message || e) }));
+      return new Response(JSON.stringify(out, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+    }
+
     if (request.method === 'GET') {
       return new Response(JSON.stringify({ ok: true, service: 'dawah-content-bot', time: nowIso() }, null, 2), {
         headers: { 'content-type': 'application/json; charset=utf-8' },
