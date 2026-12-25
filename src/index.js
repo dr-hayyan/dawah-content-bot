@@ -1,6 +1,6 @@
 // Entry point: Telegram webhook + cron publishing
 import { sendMessage, answerCallback, setWebhook, getMe } from './tg.js';
-import { all, first, run, getSettings, setSetting, stats, log, isAdmin, getSession, clearSession } from './db.js';
+import { all, first, run, getSettings, setSetting, stats, log, isAdmin, getSession, setSession, clearSession, addAdmin } from './db.js';
 import { handleCallback, screenHome, screenContent, reply, edit } from './panel.js';
 import { handleMoreCallbacks, handleAdminText, handleAdminMedia } from './panel2.js';
 import { runScheduler, runDmScheduler, nextRunIso } from './publish.js';
@@ -154,8 +154,25 @@ async function onMessage(env, msg) {
   if (!from || from.is_bot) return null;
   const text = (msg.text || '').trim();
   const settings = await getSettings(env);
-  const admin = await isAdmin(env, from.id);
+  let admin = await isAdmin(env, from.id);
   const session = await getSession(env, from.id);
+
+  // an admin invited by username becomes an admin the first time they open the bot
+  if (!admin && chat.type === 'private' && from.username) {
+    const pending = String(settings.pending_admins || '')
+      .split(',')
+      .map((x) => x.trim().replace(/^@/, '').toLowerCase())
+      .filter(Boolean);
+    if (pending.includes(from.username.toLowerCase())) {
+      const name = [from.first_name, from.last_name].filter(Boolean).join(' ');
+      await addAdmin(env, from.id, from.username, name, 'owner');
+      const left = pending.filter((x) => x !== from.username.toLowerCase());
+      await setSetting(env, 'pending_admins', left.join(','));
+      admin = true;
+      await log(env, 'admin', String(from.id), null, 'promoted', from.username);
+      await reply(env, chat.id, `✅ اتضفت أدمن بكل الصلاحيات يا ${from.first_name || ''}.`);
+    }
+  }
 
   // media from admins (content uploads)
   if (chat.type === 'private' && admin && (msg.photo || msg.video || msg.document || msg.voice || msg.audio)) {
@@ -213,7 +230,6 @@ async function onMessage(env, msg) {
     }
     if (cmd === '/add') {
       await reply(env, chat.id, 'ابعت النصوص دلوقتي، وافصل بين كل نص والتاني بـ <code>||</code> — و/تم لما تخلص.', { parse_mode: 'HTML' });
-      const { setSession } = await import('./db.js');
       await setSession(env, from.id, 'add_text', {});
       return null;
     }

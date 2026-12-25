@@ -4,11 +4,11 @@ import {
   getSession, setSession, clearSession, log,
 } from './db.js';
 import * as ui from './ui.js';
-import { sendMessage, getChat, getChatMember, sendDocument } from './tg.js';
+import { sendMessage, getChat, getChatMember, sendDocumentData } from './tg.js';
 import { addItems, ingestUploadedFile, splitPlainText, batchId } from './content.js';
 import { postToTarget, nextRunIso } from './publish.js';
 import { clip, nowIso, addMinutesIso, humanInterval, fmtAgo } from './util.js';
-import { edit, reply, screenHome, screenContent, screenSched, screenSource, screenDm, screenAdmins, screenDb, screenSettings, screenTargets, screenItemList } from './panel.js';
+import { edit, reply, replyHtml, screenHome, screenContent, screenSched, screenSource, screenDm, screenAdmins, screenDb, screenSettings, screenTargets, screenItemList } from './panel.js';
 
 export async function handleMoreCallbacks(env, cq, ctx) {
   const { userId, chatId, messageId, settings } = ctx;
@@ -36,17 +36,17 @@ export async function handleMoreCallbacks(env, cq, ctx) {
   }
   if (data === 's:quiet') {
     await setSession(env, userId, 'set_quiet', {});
-    return reply(env, chatId, [
+    return replyHtml(env, chatId, [
       '🌙 <b>ساعات الهدوء</b>',
       '',
       'اكتب الفترة اللي مش عايز ينشر فيها، بالشكل: <code>23-6</code>',
       'يعني من 11 بالليل لـ 6 الصبح.',
       'ولو عايز تلغيها اكتب <code>0</code>.',
-    ].join('\n'), { parse_mode: 'HTML' });
+    ].join('\n'));
   }
   if (data === 's:limit') {
     await setSession(env, userId, 'set_limit', {});
-    return reply(env, chatId, '🔢 اكتب أقصى عدد منشورات في اليوم لكل مكان (مثال: 8)، أو <code>0</code> لإلغاء الحد.', { parse_mode: 'HTML' });
+    return replyHtml(env, chatId, '🔢 اكتب أقصى عدد منشورات في اليوم لكل مكان (مثال: 8)، أو <code>0</code> لإلغاء الحد.');
   }
   if (data === 's:testall') {
     const targets = await all(env, 'SELECT * FROM targets WHERE enabled = 1');
@@ -62,13 +62,13 @@ export async function handleMoreCallbacks(env, cq, ctx) {
   // ---------- source channel ----------
   if (data === 'src:set') {
     await setSession(env, userId, 'set_source', {});
-    return reply(env, chatId, [
+    return replyHtml(env, chatId, [
       '🗂 <b>تعيين قناة المصدر</b>',
       '',
       'ابعت يوزر القناة (مثال <code>@mychannel</code>) أو حوّل لي منشور منها.',
       '',
       '⚠️ لازم البوت يكون <b>أدمن في القناة</b> الأول، وإلا مش هيقدر يقرأ منها.',
-    ].join('\n'), { parse_mode: 'HTML' });
+    ].join('\n'));
   }
   if (data === 'src:tr') {
     await setSetting(env, 'transcribe', settings.transcribe === '1' ? '0' : '1');
@@ -99,14 +99,14 @@ export async function handleMoreCallbacks(env, cq, ctx) {
   }
   if (data === 'dm:add') {
     await setSession(env, userId, 'add_dm_text', {});
-    return reply(env, chatId, [
+    return replyHtml(env, chatId, [
       '➕ <b>نصوص الخاص</b>',
       '',
       'ابعت النصوص التحفيزية اللي تتبعت على الخاص — افصل بين كل نص والتاني بـ <code>||</code>',
       'دي منفصلة تمامًا عن محتوى القنوات.',
       '',
       '/تم لما تخلص.',
-    ].join('\n'), { parse_mode: 'HTML' });
+    ].join('\n'));
   }
   if (data === 'dm:file') {
     await setSession(env, userId, 'add_dm_file', {});
@@ -118,7 +118,7 @@ export async function handleMoreCallbacks(env, cq, ctx) {
     const lines = [`👥 <b>مشتركين الخاص</b> — ${users.length}`, ''];
     for (const u of users) lines.push(`• ${u.name || 'بدون اسم'}${u.username ? ' @' + u.username : ''}${u.blocked ? ' (قافل البوت)' : ''}`);
     if (!users.length) lines.push('لسه محدش فتح البوت.');
-    return reply(env, chatId, lines.join('\n'), { parse_mode: 'HTML' });
+    return reply(env, chatId, lines.join('\n'));
   }
   if (data === 'dm:try') {
     const item = await first(env, 'SELECT * FROM dm_items WHERE active = 1 ORDER BY use_count ASC, RANDOM() LIMIT 1');
@@ -134,14 +134,14 @@ export async function handleMoreCallbacks(env, cq, ctx) {
   // ---------- admins ----------
   if (data === 'a:add') {
     await setSession(env, userId, 'add_admin', {});
-    return reply(env, chatId, [
+    return replyHtml(env, chatId, [
       '👤 <b>إضافة أدمن</b>',
       '',
       'ابعت الآي دي الرقمي بتاعه (مثال <code>123456789</code>)، أو حوّل لي رسالة منه.',
       'وتقدر تبعت <code>@username</code> لو حسابه عام.',
       '',
       '/cancel للإلغاء.',
-    ].join('\n'), { parse_mode: 'HTML' });
+    ].join('\n'));
   }
   if (a === 'a' && b === 'del') {
     if (!(await isOwner(env, userId))) return reply(env, chatId, 'إزالة الأدمنز للمالك بس.');
@@ -159,7 +159,7 @@ export async function handleMoreCallbacks(env, cq, ctx) {
       lines.push(`${t} · ${r.kind || ''} ${r.status || ''} ${r.chat_id ? '· ' + clip(r.chat_id, 16) : ''}${r.detail ? ' · ' + clip(r.detail, 40) : ''}`);
     }
     if (!rows.length) lines.push('مفيش سجلات.');
-    return reply(env, chatId, lines.join('\n'), { parse_mode: 'HTML' });
+    return reply(env, chatId, lines.join('\n'));
   }
   if (data === 'db:clean') {
     const res = await run(env, "DELETE FROM logs WHERE ts < ?", new Date(Date.now() - 14 * 86400000).toISOString());
@@ -177,7 +177,7 @@ export async function handleMoreCallbacks(env, cq, ctx) {
       source_channels: await all(env, 'SELECT * FROM source_channels'),
     };
     const name = `dawah-bot-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    await sendDocument(env, chatId, { data: JSON.stringify(dump, null, 1), filename: name });
+    await sendDocumentData(env, chatId, JSON.stringify(dump, null, 1), name);
     return reply(env, chatId, '📤 النسخة الاحتياطية اتبعتت فوق.');
   }
 
@@ -227,7 +227,7 @@ export async function handleAdminText(env, msg, session) {
     const res = await addItems(env, items, { source: 'manual', batch });
     await setSetting(env, 'last_batch', batch);
     const s = await stats(env);
-    return reply(env, chatId, `✅ اتضاف ${res.added} نص${res.dupes ? ` · ${res.dupes} مكرر اتجاهل` : ''}${res.tooLong ? ` · ${res.tooLong} نص طويل زيادة` : ''}.\nإجمالي النصوص: ${s.text}\n\nكمّل أو اكتب /تم.`, { parse_mode: 'HTML' });
+    return reply(env, chatId, `✅ اتضاف ${res.added} نص${res.dupes ? ` · ${res.dupes} مكرر اتجاهل` : ''}${res.tooLong ? ` · ${res.tooLong} نص طويل زيادة` : ''}.\nإجمالي النصوص: ${s.text}\n\nكمّل أو اكتب /تم.`);
   }
   if (state === 'add_dm_text') {
     const items = splitPlainText(text).map((t) => ({ kind: 'text', text: t }));

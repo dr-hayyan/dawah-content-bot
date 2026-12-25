@@ -25,6 +25,8 @@ export const DEFAULT_SETTINGS = {
   retry_max: '3',
   bot_username: '',
   setup_done: '0',
+  pending_admins: '',
+  bot_id: '',
 };
 
 export async function getSettings(env) {

@@ -31,6 +31,11 @@ export async function reply(env, chatId, text, keyboard) {
   return sendMessage(env, chatId, text, { parse_mode: 'HTML', reply_markup: keyboard });
 }
 
+// plain HTML reply with no keyboard (never confuse an options object with a keyboard)
+export async function replyHtml(env, chatId, text) {
+  return sendMessage(env, chatId, text, { parse_mode: 'HTML' });
+}
+
 // ---------------- screens ----------------
 export async function screenHome(env, chatId, messageId) {
   const s = await stats(env);

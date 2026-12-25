@@ -61,6 +61,17 @@ export function sendVideo(env, chat_id, file_id, extra = {}) {
 export function sendDocument(env, chat_id, file_id, extra = {}) {
   return call(env, 'sendDocument', { chat_id, document: file_id, ...extra });
 }
+export async function sendDocumentData(env, chat_id, data, filename, extra = {}) {
+  const fd = new FormData();
+  fd.append('chat_id', String(chat_id));
+  fd.append('document', new Blob([data], { type: 'application/json' }), filename);
+  for (const [k, v] of Object.entries(extra)) fd.append(k, String(v));
+  const res = await fetch(`${API}/bot${env.BOT_TOKEN}/sendDocument`, { method: 'POST', body: fd });
+  const out = await res.json().catch(() => null);
+  if (!out || out.ok !== true) throw new TgError('sendDocument', out?.error_code || res.status, out?.description || 'upload failed');
+  return out.result;
+}
+
 export function copyMessage(env, chat_id, from_chat_id, message_id, extra = {}) {
   return call(env, 'copyMessage', { chat_id, from_chat_id, message_id, ...extra });
 }

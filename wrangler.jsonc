@@ -9,7 +9,7 @@
     {
       "binding": "DB",
       "database_name": "dawah_bot",
-      "database_id": "PASTE_D1_ID",
+      "database_id": "17bf67d1-69b6-4426-966c-0235fd156b31",
       "migrations_dir": "migrations"
     }
   ],
