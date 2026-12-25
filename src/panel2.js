@@ -20,8 +20,12 @@ export async function handleMoreCallbacks(env, cq, ctx) {
     const next = settings.publish_enabled === '1' ? '0' : '1';
     await setSetting(env, 'publish_enabled', next);
     if (next === '1') {
-      // make everything due soon so publishing resumes right away
-      await run(env, 'UPDATE targets SET next_run_at = ? WHERE enabled = 1', addMinutesIso(nowIso(), 2));
+      // resume without breaking the interval: each place keeps its own last-post + interval
+      const targets = await all(env, 'SELECT * FROM targets WHERE enabled = 1');
+      for (const t of targets) {
+        const iv = Number(t.interval_minutes || 0) || Number(settings.interval_minutes || 180);
+        await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', nextRunIso(iv, t.last_post_at || null), t.chat_id);
+      }
     }
     return screenSched(env, chatId, messageId);
   }
@@ -31,7 +35,13 @@ export async function handleMoreCallbacks(env, cq, ctx) {
       await setSession(env, userId, 'set_default_interval', {});
       return reply(env, chatId, '✏️ اكتب عدد الدقايق (مثال: 150 يعني ساعتين ونص).');
     }
-    await setSetting(env, 'interval_minutes', Number(b) || 180);
+    const minutes = Number(b) || 180;
+    await setSetting(env, 'interval_minutes', minutes);
+    // applies live to every place that follows the default interval
+    const targets = await all(env, 'SELECT * FROM targets WHERE interval_minutes IS NULL');
+    for (const t of targets) {
+      await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', nextRunIso(minutes, t.last_post_at || null), t.chat_id);
+    }
     return screenSched(env, chatId, messageId);
   }
   if (data === 's:quiet') {

@@ -60,7 +60,7 @@ export default {
 
     // guarded manual run of the scheduler (same code the cron calls)
     if (url.pathname === `/run/${env.WEBHOOK_SECRET}`) {
-      const out = await runScheduler(env).catch((e) => ({ error: String(e?.message || e) }));
+      const out = await runScheduler(env, { dry: url.searchParams.get('dry') === '1' }).catch((e) => ({ error: String(e?.message || e) }));
       return new Response(JSON.stringify(out, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8' } });
     }
 
@@ -160,7 +160,7 @@ async function activate(env, chat, settings, kind = null) {
       chat.type,
       chat.username || null,
       settings.default_mode || 'mixed',
-      addMinutesIso(nowIso(), 2)
+      addMinutesIso(nowIso(), 2) // first post for a brand-new place only
     );
   } else {
     await run(env, 'UPDATE targets SET enabled = 1, title = ?, last_error = NULL, next_run_at = ? WHERE chat_id = ?',

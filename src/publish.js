@@ -105,13 +105,29 @@ export function targetInterval(target, settings) {
   return g > 0 ? g : 180;
 }
 
-// Spread the next run around the chosen interval: up to ±30 minutes (a quarter of shorter intervals),
-// so ten places never fire in the same minute.
-export function nextRunIso(minutes, jitter = true) {
+// The chosen interval is a hard MINIMUM. The only randomness is extra delay (0..+30 minutes,
+// a quarter of shorter intervals), so a place can post later than the interval, never earlier.
+export function nextRunIso(minutes, fromIso = null, jitter = true) {
   const base = Number(minutes) || 180;
   const spread = Math.min(30, Math.max(5, Math.round(base * 0.25)));
-  const delta = jitter ? Math.round((Math.random() * 2 - 1) * spread) : 0;
-  return addMinutesIso(nowIso(), Math.max(5, base + delta));
+  const extra = jitter ? Math.round(Math.random() * spread) : 0;
+  const anchor = fromIso ? new Date(fromIso).getTime() : Date.now();
+  // interval counted from the last real post; never in the past; randomness only adds delay
+  const earliest = Math.max(Date.now(), anchor + base * 60000) + extra * 60000;
+  return new Date(earliest).toISOString();
+}
+
+// Atomically take a due place. D1 serialises writes, so when several cron invocations race,
+// exactly one of them wins the claim and only that one posts.
+export async function claimTarget(env, target, provisionalNextIso) {
+  const res = await run(
+    env,
+    'UPDATE targets SET next_run_at = ? WHERE chat_id = ? AND (next_run_at IS NULL OR next_run_at <= ?)',
+    provisionalNextIso,
+    target.chat_id,
+    nowIso()
+  );
+  return (res?.meta?.changes || 0) === 1;
 }
 
 function inQuietHours(settings) {
@@ -150,7 +166,7 @@ export async function postToTarget(env, target, settings, { manual = false } = {
       `UPDATE targets SET last_post_at = ?, last_item_id = ?, next_run_at = ?, fail_count = 0, last_error = NULL WHERE chat_id = ?`,
       now,
       item.id,
-      manual ? target.next_run_at || nextRunIso(interval) : nextRunIso(interval),
+      manual ? target.next_run_at || nextRunIso(interval, now) : nextRunIso(interval, now),
       target.chat_id
     );
     await run(env, 'UPDATE items SET consumed = 1, use_count = use_count + 1, last_used_at = ? WHERE id = ?', now, item.id);
@@ -192,7 +208,7 @@ export async function postToTarget(env, target, settings, { manual = false } = {
   }
 }
 
-export async function runScheduler(env) {
+export async function runScheduler(env, opts = {}) {
   const settings = await getSettings(env);
   if (settings.publish_enabled !== '1') return { skipped: 'paused' };
   const targets = await all(env, 'SELECT * FROM targets WHERE enabled = 1');
@@ -202,6 +218,7 @@ export async function runScheduler(env) {
   let posted = 0;
   let processed = 0;
   let postedThisTick = 0;
+  const plan = [];
   const quiet = inQuietHours(settings);
   for (const t of targets) {
     if (processed >= 20) break;
@@ -224,10 +241,24 @@ export async function runScheduler(env) {
       await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', addMinutesIso(now, 1 + Math.floor(Math.random() * 6)), t.chat_id);
       continue;
     }
+    const interval = targetInterval(t, settings);
+    const lastMs = t.last_post_at ? new Date(t.last_post_at).getTime() : 0;
+    if (opts.dry) {
+      const item = await pickItem(env, t);
+      plan.push({ chat_id: t.chat_id, title: t.title, interval, last_post_at: t.last_post_at, next_run_at: t.next_run_at, would_post: item ? `${item.id}:${item.kind}` : null, blocked_by_interval: !!(lastMs && Date.now() - lastMs < interval * 60000) });
+      continue;
+    }
+    // hard rule: never post before the full interval has passed since the last real post
+    if (lastMs && Date.now() - lastMs < interval * 60000) {
+      await run(env, 'UPDATE targets SET next_run_at = ? WHERE chat_id = ?', nextRunIso(interval, t.last_post_at), t.chat_id);
+      continue;
+    }
+    // claim the place so a second cron invocation cannot post it at the same time
+    if (!(await claimTarget(env, t, nextRunIso(interval)))) continue;
     const res = await postToTarget(env, t, settings);
     if (res.ok) { posted++; postedThisTick++; }
   }
-  return { posted, processed };
+  return opts.dry ? { plan } : { posted, processed };
 }
 
 // Private motivational messages: one short message, varied, never the same as the last one
